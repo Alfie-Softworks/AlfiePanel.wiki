@@ -36,7 +36,7 @@ This is the core AlfiePanel object. You’ll use this a lot.
 
 Common things you’ll need:
 
-* `main.Remotes.AdminMessage` – sends messages to the admin UI
+* `main.Remotes.AdminMessage` – sends a notify to the panel ui
 * `main.Utils.findPlayerByNameOrId()` – player lookup
 * `main.Utils.resolvePlayerRank()` – rank checking
 * `main.BanStore` – ban DataStore
