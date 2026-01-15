@@ -265,3 +265,6 @@ They help keep help menus organised.
 ---
 
 That’s it. If you can write normal server-side Lua, you can write AlfiePanel commands.
+
+other links that will help with creating custom commands:
+https://github.com/Alfie-Softworks/AlfiePanel/wiki/Utils-Functions-Reference
