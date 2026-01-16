@@ -1,270 +1,47 @@
-# AlfiePanel – Custom Commands Wiki
+<html>
+<body>
+<!--StartFragment--><html><head></head><body><h1>AlfiePanel – Custom Commands API (Extended &amp; Detailed)</h1><p>This document is a <strong>deep, practical guide</strong> to writing custom commands for AlfiePanel. It is written using the <em>actual code paths</em> from:</p><ul><li><p><code inline="">AdminServer.luau</code></p></li><li><p><code inline="">Parser.luau</code></p></li><li><p><code inline="">ChatHandler.luau</code></p></li><li><p><code inline="">Remotes.luau</code></p></li><li><p><code inline="">Utils.luau</code></p></li></ul><p>If you follow this wiki, your commands will:</p><ul><li><p>Behave consistently with built-in commands</p></li><li><p>Respect ranks and security rules</p></li><li><p>Work with the Admin UI</p></li><li><p>Be safe against crashes, abuse, and edge cases</p></li></ul><p>This is not a surface-level API doc — it explains <strong>how the system works internally</strong> so you know <em>why</em> things behave the way they do.</p><hr><h2>1. Mental Model: How a Command Actually Runs</h2><p>Before writing commands, it’s important to understand the <strong>execution pipeline</strong>.</p><h3>High-level flow</h3><ol><li><p>A player sends a chat message</p></li><li><p><code inline="">ChatHandler</code> receives the message</p></li><li><p>Prefix is checked (from <code inline="">Settings.Prefix</code>)</p></li><li><p><code inline="">Parser</code> splits the message into:</p><ul><li><p>Command name</p></li><li><p>Arguments</p></li></ul></li><li><p>Command lookup happens (name + aliases)</p></li><li><p>Rank &amp; permission checks run</p></li><li><p>Rate limits are enforced</p></li><li><p>The command’s <code inline="">Run</code> function is executed</p></li><li><p>Output is sent back via Remotes</p></li></ol><p>If <strong>any step fails</strong>, the command never runs.</p><p>Understanding this pipeline explains most “why doesn’t my command work?” issues.</p><hr><h2>2. What a Command Actually Is</h2><p>A command in AlfiePanel is <strong>just a table</strong> inserted into the server’s command registry.</p><p>At runtime, the AdminServer expects each command to expose <strong>specific fields</strong>.</p><h3>Minimal command structure</h3><pre><code>{
+    Name = "example",
+    Aliases = {"ex"},
+    Rank = 1,
+    Run = function(ctx)
+        -- logic here
+    end
+}
+</code></pre><p>If any of these are wrong or missing, the command may silently fail to load.</p><hr><h2>3. Command Fields Explained (In Depth)</h2><h3><code inline="">Name</code></h3><ul><li><p>The primary identifier of the command</p></li><li><p>Must be unique</p></li><li><p>Case-insensitive at runtime</p></li></ul><p>Bad:</p><ul><li><p>Empty string</p></li><li><p>Duplicate names</p></li></ul><p>Good:</p><ul><li><p>Short, clear, lowercase</p></li></ul><hr><h3><code inline="">Aliases</code></h3><ul><li><p>Optional</p></li><li><p>Alternate names that trigger the same command</p></li><li><p>Parsed exactly the same as <code inline="">Name</code></p></li></ul><p>Example:</p><pre><code>Aliases = {"tp", "bring"}
+</code></pre><p>Aliases are resolved in <code inline="">Parser</code>, not in the command itself.</p><hr><h3><code inline="">Rank</code></h3><p>This is <strong>the minimum power required</strong> to run the command.</p><p>Important details:</p><ul><li><p>Compared against the caller’s resolved rank</p></li><li><p>Uses numeric power, not rank name</p></li><li><p>Checked <em>before</em> <code inline="">Run</code> executes</p></li></ul><p>If the caller’s rank is <strong>equal or higher</strong>, execution is allowed.</p><hr><h3><code inline="">Tags</code> (Optional)</h3><p>Used mainly for UI grouping and filtering.</p><p>Example:</p><pre><code>Tags = {"Moderation", "Utility"}
+</code></pre><p>Tags do <strong>not</strong> affect permissions.</p><hr><h2>4. The Context Object (<code inline="">ctx</code>)</h2><p>The <code inline="">Run</code> function receives <strong>one argument</strong>: <code inline="">ctx</code>.</p><p>This object is constructed by <code inline="">AdminServer</code> and passed through unchanged.</p><h3>Common <code inline="">ctx</code> fields</h3>
+Field | Meaning
+-- | --
+Speaker | Player who ran the command
+Args | Array of string arguments
+Settings | Live settings table
+Utils | Utils module reference
+Reply | Function to send feedback
+Remotes | Remote dispatcher
 
-This page explains how to make **custom commands** for **AlfiePanel**. If you already know basic Lua and Roblox server scripting, this should feel pretty straightforward.
-
-Custom commands are just ModuleScripts that return a list of commands. AlfiePanel loads them and handles the rest.
-
----
-
-## File Setup
-
-Each custom command file is a **ModuleScript** that returns a function. AlfiePanel calls that function and gives you access to the panel internals.
-
-Basic layout:
-
-```
-return function(main, settings)
-	local commands = {}
-
-	-- your commands go here
-
-	return commands
+<p>You should <strong>never recreate these yourself</strong>.</p><hr><h2>5. Replying to the User</h2><h3><code inline="">ctx:Reply(text, kind?)</code></h3><p>This is the <em>correct</em> way to send feedback.</p><p>Kinds:</p><ul><li><p><code inline="">"info"</code> (default)</p></li><li><p><code inline="">"warn"</code></p></li><li><p><code inline="">"error"</code></p></li></ul><p>Example:</p><pre><code>ctx:Reply("Player teleported")
+ctx:Reply("Missing arguments", "error")
+</code></pre><p>Do <strong>not</strong> use <code inline="">print</code>, <code inline="">warn</code>, or client remotes directly.</p><hr><h2>6. Argument Parsing &amp; Safety</h2><p>Arguments are <strong>always strings</strong>.</p><p>The Parser:</p><ul><li><p>Splits on spaces</p></li><li><p>Preserves order</p></li><li><p>Does not coerce types</p></li></ul><p>You must validate everything.</p><h3>Common patterns</h3><h4>Player lookup</h4><pre><code>local target, err = ctx.Utils.findPlayerByNameOrId(ctx.Args[1])
+if not target then
+    ctx:Reply(err, "error")
+    return
 end
-```
-
-If your module doesn’t return a table of commands, it won’t load.
-
----
-
-## What `main` and `settings` Are
-
-When AlfiePanel loads your commands, it passes in two values:
-
-### `main`
-
-This is the core AlfiePanel object. You’ll use this a lot.
-
-Common things you’ll need:
-
-* `main.Remotes.AdminMessage` – sends a notify to the panel ui
-* `main.Utils.findPlayerByNameOrId()` – player lookup
-* `main.Utils.resolvePlayerRank()` – rank checking
-* `main.BanStore` – ban DataStore
-
-### `settings`
-
-This is your AlfiePanel config.
-
-Useful values:
-
-* `settings.Prefix` – command prefix (usually `;`)
-* `settings.BannedUsers` – in-memory ban table
-* `settings.BanIndexKey` – DataStore key for bans
-
----
-
-## Command Table Breakdown
-
-Each command is a table inserted into `commands`.
-
-### Required Fields
-
-* **Name** – main command name
-* **Aliases** – other names (can be empty)
-* **Prefixes** – normally `{ settings.Prefix }`
-* **Rank** – minimum rank required
-* **Tags** – used for help menus / categories
-* **Function** – what runs when the command is used
-
-### Optional Fields
-
-* **RankLock** – if false, higher ranks can override
-* **Args** – optional argument schema (not required)
-
----
-
-## Simple Example: `test`
-
-A basic command that just confirms things are working.
-
-```
-return function(main, settings)
-	local commands = {}
-
-	table.insert(commands, {
-		Name = "test",
-		Aliases = {},
-		Prefixes = { settings.Prefix },
-		Rank = 0,
-		Tags = { "fun", "utility" },
-
-		Args = {},
-		Function = function(speaker)
-			print("Running test for", speaker and speaker.Name or "?")
-
-			local evt = main.Remotes and main.Remotes.AdminMessage
-			if evt then
-				evt:FireClient(speaker, {
-					header = "Test",
-					kind = "info",
-					text = "Test command executed."
-				})
-			end
-		end,
-	})
-
-	return commands
+</code></pre><h4>Duration parsing</h4><pre><code>local seconds = ctx.Utils.parseDuration(ctx.Args[2])
+if not seconds then
+    ctx:Reply("Invalid duration", "error")
+    return
 end
-```
-
-This registers `;test` and sends a message back to the admin panel.
-
----
-
-## Kick Command Example
-
-This shows:
-
-* argument checking
-* rank comparison
-* safe kicking
-* admin UI feedback
-
-```
-table.insert(commands, {
-	Name = "kick",
-	Aliases = { "k" },
-	Prefixes = { settings.Prefix },
-	Rank = 3,
-	RankLock = false,
-	Tags = { "moderation" },
-
-	Function = function(speaker, args)
-		local function msg(kind, text)
-			local evt = main.Remotes and main.Remotes.AdminMessage
-			if evt then
-				evt:FireClient(speaker, { header = "Kick", kind = kind, text = text })
-			end
-		end
-
-		if not args or #args < 1 then
-			msg("error", "Usage: ;kick <player> [reason]")
-			return
-		end
-
-		local target = main.Utils.findPlayerByNameOrId(args[1])
-		if not target then
-			msg("error", "Player not found")
-			return
-		end
-
-		local speakerRank = tonumber(main.Utils.resolvePlayerRank(speaker, settings)) or 0
-		local targetRank = tonumber(main.Utils.resolvePlayerRank(target, settings)) or 0
-
-		if speakerRank <= targetRank then
-			msg("error", "You can’t kick this player")
-			return
-		end
-
-		local reason = table.concat(args, " ", 2)
-		target:Kick(reason ~= "" and reason or "Kicked by admin")
-
-		msg("info", "Kicked " .. target.Name)
-	end,
-})
-```
-
----
-
-## Ban Command Example
-
-Bans are a bit more involved since they can be offline and saved.
-
-Things this covers:
-
-* offline users
-* DataStore saving
-* kicking online players
-
-```
-table.insert(commands, {
-	Name = "ban",
-	Aliases = { "b" },
-	Prefixes = { settings.Prefix },
-	Rank = 3,
-	RankLock = false,
-	Tags = { "admin", "moderation" },
-
-	Function = function(speaker, args)
-		local evt = main.Remotes and main.Remotes.AdminMessage
-
-		local function msg(kind, text)
-			if evt then
-				evt:FireClient(speaker, { header = "Ban", kind = kind, text = text })
-			end
-		end
-
-		if not args or #args < 1 then
-			msg("error", "Usage: ;ban <userId|username>")
-			return
-		end
-
-		local speakerRank = tonumber(main.Utils.resolvePlayerRank(speaker, settings)) or 0
-		if speakerRank < 3 then
-			msg("error", "Insufficient rank")
-			return
-		end
-
-		local target = main.Utils.findPlayerByNameOrId(args[1])
-		local userId = target and target.UserId or tonumber(args[1])
-		local name = target and target.Name or tostring(args[1])
-
-		settings.BannedUsers = settings.BannedUsers or {}
-		settings.BannedUsers[userId] = {
-			userId = userId,
-			name = name,
-			at = os.time(),
-		}
-
-		if target then
-			target:Kick("You are banned from this experience")
-		end
-
-		msg("info", "Banned " .. name)
-	end,
-})
-```
-
----
-
-## Sending Messages to the Admin Panel
-
-This is how most commands talk back to the UI:
-
-```
-AdminMessage:FireClient(player, {
-	header = "Title",
-	kind = "info" | "warn" | "error",
-	text = "Message text"
-})
-```
-
----
-
-## Tags You Should Use
-
-Common ones:
-
-* `moderation`
-* `admin`
-* `utility`
-* `fun`
-
-They help keep help menus organised.
-
----
-
-## General Advice
-
-* Always check arguments
-* Always compare ranks
-* Use `pcall` around kicks and DataStores
-* Keep commands simple
-* Don’t trust client input
-
----
-
-That’s it. If you can write normal server-side Lua, you can write AlfiePanel commands.
-
-other links that will help with creating custom commands:
-https://github.com/Alfie-Softworks/AlfiePanel/wiki/Utils-Functions-Reference
+</code></pre><hr><h2>7. Rank-Safe Command Design</h2><p>Never trust the UI or arguments for rank logic.</p><h3>Use these helpers</h3><ul><li><p><code inline="">Utils.canChangeRank</code></p></li><li><p><code inline="">Utils.computeDesiredPower</code></p></li><li><p><code inline="">Utils.resolvePlayerRank</code></p></li></ul><p>Example:</p><pre><code>local ok, err = ctx.Utils.canChangeRank(myPower, targetPower)
+if not ok then
+    ctx:Reply(err, "error")
+    return
+end
+</code></pre><p>This prevents:</p><ul><li><p>Lower staff modifying higher staff</p></li><li><p>Rank escalation exploits</p></li></ul><hr><h2>8. Rate Limiting &amp; Abuse Prevention</h2><p>ChatHandler enforces global limits, but <strong>commands may still need local throttles</strong>.</p><p>Use:</p><pre><code>Utils.throttleCheck(map, key, windowSeconds)
+</code></pre><p>Typical uses:</p><ul><li><p>Spammy utility commands</p></li><li><p>Expensive datastore actions</p></li><li><p>Teleport or rig commands</p></li></ul><hr><h2>9. DataStore-Safe Commands</h2><p>Never call DataStores raw inside commands.</p><p>Use:</p><pre><code>Utils.dataStoreCallWithRetry(function()
+    -- datastore operation
+end)
+</code></pre><p>This protects against:</p><ul><li><p>Throttling</p></li><li><p>Temporary outages</p></li><li><p>Server crashes</p></li></ul><hr><h2>10. Broadcasting Text Safely</h2><p>Any text sent to <em>multiple players</em> must be filtered.</p><p>Use:</p><pre><code>local safe = Utils.filterBroadcastText(ctx.Speaker, text)
+</code></pre><p>If filtering fails, <strong>abort the command</strong>.</p><hr><h2>11. Teleport &amp; Character Commands</h2><p>Helpers:</p><ul><li><p><code inline="">teleportPlayers</code></p></li><li><p><code inline="">getHumanoidRoot</code></p></li><li><p><code inline="">unSeatPlayer</code></p></li><li><p><code inline="">convertCharacterToRig</code></p></li></ul><p>These already handle:</p><ul><li><p>Missing characters</p></li><li><p>Seated players</p></li><li><p>R6/R15 conversion</p></li><li><p>CFrame safety</p></li></ul><p>Do not reimplement these.</p><hr><h2>12. UI Payload Integration</h2><p>Some commands need to refresh admin panels.</p><p>Payload builders:</p><ul><li><p><code inline="">buildCommandsPayload</code></p></li><li><p><code inline="">buildRankPayload</code></p></li><li><p><code inline="">buildBanlandPayload</code></p></li></ul><p>These ensure the UI stays in sync with server state.</p><hr><h2>13. Common Mistakes (Read This)</h2><p>❌ Using <code inline="">Players:GetPlayers()</code> instead of <code inline="">findPlayerByNameOrId</code><br>❌ Trusting args without validation<br>❌ Changing ranks without <code inline="">canChangeRank</code><br>❌ Sending raw chat to clients<br>❌ Writing to DataStores without retries</p><hr><h2>14. Debugging Tips</h2><ul><li><p>If a command doesn’t run, check:</p><ul><li><p>Prefix</p></li><li><p>Rank</p></li><li><p>Name collisions</p></li></ul></li><li><p>If it runs but does nothing:</p><ul><li><p>Argument validation</p></li><li><p>Early returns</p></li></ul></li><li><p>If UI doesn’t update:</p><ul><li><p>Missing payload rebuild</p></li></ul></li></ul><hr><h2>15. Design Philosophy</h2><p>AlfiePanel commands are:</p><ul><li><p>Server-authoritative</p></li><li><p>Rank-first</p></li><li><p>UI-aware</p></li><li><p>Defensive by default</p></li></ul><p>If your command follows the patterns in this document, it will behave exactly like a built-in command.</p><hr><h2>16. Final Advice</h2><p>If you’re unsure:</p><ul><li><p>Look at an existing built-in command</p></li><li><p>Follow its structure</p></li><li><p>Reuse Utils instead of reinventing logic</p></li></ul><p>The command API is powerful — but only if you respect the system around it.</p></body></html><!--EndFragment-->
+</body>
+</html>
